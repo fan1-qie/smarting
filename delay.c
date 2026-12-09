@@ -1,23 +1,25 @@
 #include "delay.h"
 
-static uint32_t fac_ms;
+static volatile uint32_t g_ms_ticks = 0;
 
 void Delay_Init(void)
 {
-    SysTick_CLKSourceConfig(SysTick_CLKSource_HCLK_Div8);
-    fac_ms = SystemCoreClock / 8 / 1000;
+    SysTick_Config(SystemCoreClock / 1000); 
+}
+
+void SysTick_Handler(void)
+{
+    g_ms_ticks++;
 }
 
 void Delay_a(uint32_t ms)
 {
-    uint32_t temp;
-    SysTick->LOAD = ms * fac_ms;
-    SysTick->VAL = 0;
-    SysTick->CTRL |= SysTick_CTRL_ENABLE_Msk;
-    do
-    {
-        temp = SysTick->CTRL;
-    }
-    while((temp & SysTick_CTRL_COUNTFLAG_Msk) == 0);
-    SysTick->CTRL &= ~SysTick_CTRL_ENABLE_Msk;
+    uint32_t start = g_ms_ticks;
+    while ((g_ms_ticks - start) < ms);
+}
+
+// 新增：返回当前的毫秒数，用于非阻塞状态机
+uint32_t Get_Tick(void)
+{
+    return g_ms_ticks;
 }

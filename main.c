@@ -2,30 +2,24 @@
 #include "delay.h"
 #include "beep.h"
 #include "led.h"
+#include "key.h"
 
-// 1. 定义 SOS 状态机的所有状态
-typedef enum
-{
-    MORSE_S1 = 0,   // 短音 1 (S)
-    MORSE_S2,       // 短音 2 (S)
-    MORSE_S3,       // 短音 3 (S) + 字母间隔
-    MORSE_O1,       // 长音 1 (O)
-    MORSE_O2,       // 长音 2 (O)
-    MORSE_O3,       // 长音 3 (O) + 字母间隔
-    MORSE_S4,       // 短音 4 (S)
-    MORSE_S5,       // 短音 5 (S)
-    MORSE_S6,       // 短音 6 (S) + 单词长间隔
-    MORSE_END       // 本轮 SOS 结束，用于切换颜色
-} MorseState_t;
+// 1. 定义颜色状态
+typedef enum { COLOR_RED = 0, COLOR_GREEN, COLOR_BLUE, COLOR_WHITE } ColorState_t;
 
-// 2. 定义 RGB 颜色状态
-typedef enum
-{
-    COLOR_RED = 0,
-    COLOR_GREEN,
-    COLOR_BLUE,
-    COLOR_WHITE
-} ColorState_t;
+// 2. 定义 SOS 摩斯密码表：{是否响(1响0停), 持续时间(ms)}
+typedef struct {
+    uint8_t beep_on;
+    uint16_t duration;
+} MorseStep_t;
+
+// 标准的 SOS 序列：滴(100) 滴(100) 滴(100) | 嗒(300) 嗒(300) 嗒(300) | 滴(100) 滴(100) 滴(100)
+const MorseStep_t sos_seq[] = {
+    {1, 100}, {0, 100}, {1, 100}, {0, 100}, {1, 100}, {0, 300}, // S (3短)
+    {1, 300}, {0, 100}, {1, 300}, {0, 100}, {1, 300}, {0, 300}, // O (3长)
+    {1, 100}, {0, 100}, {1, 100}, {0, 100}, {1, 100}, {0, 1000} // S (3短) + 长停顿
+};
+#define SOS_STEPS (sizeof(sos_seq) / sizeof(MorseStep_t))
 
 int main(void)
 {
@@ -33,97 +27,87 @@ int main(void)
     Delay_Init();
     BEEP_Init();
     LED_Init();
+    KEY_Init();
     
-    // 初始化状态机变量
-    MorseState_t morse_state = MORSE_S1;
-    ColorState_t current_color = COLOR_RED;
+    // 系统状态变量
+    uint8_t beep_enable = 0;     // 上电默认蜂鸣器关闭
+    uint8_t led_enable = 0;      // 上电默认RGB灯关闭
+    ColorState_t current_color = COLOR_RED; // 默认颜色
     
-    // 默认开启红灯
-    LED_Red();
+    uint8_t step_index = 0;      // SOS 序列的步骤索引
+    uint32_t step_start_tick = 0;// 当前步骤开始的时间戳
     
     while (1)
     {
-        // 3. SOS 状态机主体
-        switch (morse_state)
+        // ---------------- 1. 按键逻辑 ----------------
+        uint8_t key = KEY_Scan();
+        
+        if (key == 1) // K1: 控制灯亮灭
         {
-            case MORSE_S1:
-                BEEP_On();  Delay_a(100); // 短音 100ms
-                BEEP_Off(); Delay_a(100); // 停顿 100ms
-                morse_state = MORSE_S2;
-                break;
-                
-            case MORSE_S2:
-                BEEP_On();  Delay_a(100);
-                BEEP_Off(); Delay_a(100);
-                morse_state = MORSE_S3;
-                break;
-                
-            case MORSE_S3:
-                BEEP_On();  Delay_a(100);
-                BEEP_Off(); Delay_a(300); // 字母内部间隔稍长（300ms）
-                morse_state = MORSE_O1;
-                break;
-                
-            case MORSE_O1:
-                BEEP_On();  Delay_a(300); // 长音 300ms
-                BEEP_Off(); Delay_a(100);
-                morse_state = MORSE_O2;
-                break;
-                
-            case MORSE_O2:
-                BEEP_On();  Delay_a(300);
-                BEEP_Off(); Delay_a(100);
-                morse_state = MORSE_O3;
-                break;
-                
-            case MORSE_O3:
-                BEEP_On();  Delay_a(300);
-                BEEP_Off(); Delay_a(300); // 字母内部间隔
-                morse_state = MORSE_S4;
-                break;
-                
-            case MORSE_S4:
-                BEEP_On();  Delay_a(100);
-                BEEP_Off(); Delay_a(100);
-                morse_state = MORSE_S5;
-                break;
-                
-            case MORSE_S5:
-                BEEP_On();  Delay_a(100);
-                BEEP_Off(); Delay_a(100);
-                morse_state = MORSE_S6;
-                break;
-                
-            case MORSE_S6:
-                BEEP_On();  Delay_a(100);
-                BEEP_Off(); Delay_a(1000); // 单词结束，长停顿 1000ms，方便观察颜色
-                morse_state = MORSE_END;   // 进入结束状态
-                break;
-                
-            case MORSE_END:
-                // 4. 一轮 SOS 结束，切换 RGB 颜色
-                current_color++;
-                if (current_color > COLOR_WHITE) 
-                {
-                    current_color = COLOR_RED; // 循环回红色
-                }
-                
-                // 根据颜色状态点灯
-                switch (current_color)
-                {
+            led_enable = !led_enable; 
+            if (led_enable) 
+            {
+                // 开启时点亮当前颜色
+                switch (current_color) {
                     case COLOR_RED:   LED_Red();   break;
                     case COLOR_GREEN: LED_Green(); break;
                     case COLOR_BLUE:  LED_Blue();  break;
                     case COLOR_WHITE: LED_White(); break;
                 }
+            } 
+            else 
+            {
+                LED_Off(); // 关灯
+            }
+        }
+        else if (key == 2) // K2: 控制蜂鸣器 SOS 启停
+        {
+            beep_enable = !beep_enable;
+            if (!beep_enable) 
+            {
+                BEEP_Off();                  // 立刻关闭蜂鸣器
+                step_index = 0;              // 重置 SOS 索引
+                step_start_tick = Get_Tick();// 重置时间戳
+            }
+        }
+        
+        // ---------------- 2. 蜂鸣器 SOS 状态机 ----------------
+        if (beep_enable)
+        {
+            // 根据当前步骤控制鸣叫
+            if (sos_seq[step_index].beep_on) BEEP_On();
+            else BEEP_Off();
+            
+            // 检查当前步骤的持续时间是否已到
+            if ((Get_Tick() - step_start_tick) >= sos_seq[step_index].duration)
+            {
+                step_start_tick = Get_Tick(); // 记录新步骤的开始时间
+                step_index++;                 // 进入下一步
                 
-                // 重置状态机，准备发送下一次 SOS
-                morse_state = MORSE_S1;
-                break;
-                
-            default:
-                morse_state = MORSE_S1; // 异常保护
-                break;
+                // 如果一轮 SOS 发送完毕
+                if (step_index >= SOS_STEPS)
+                {
+                    step_index = 0; // 重置索引
+                    
+                    // 触发 RGB 颜色切换（前提是灯是开启状态）
+                    if (led_enable) 
+                    {
+                        current_color++;
+                        if (current_color > COLOR_WHITE) current_color = COLOR_RED;
+                        
+                        switch (current_color) {
+                            case COLOR_RED:   LED_Red();   break;
+                            case COLOR_GREEN: LED_Green(); break;
+                            case COLOR_BLUE:  LED_Blue();  break;
+                            case COLOR_WHITE: LED_White(); break;
+                        }
+                    }
+                }
+            }
+        }
+        else
+        {
+            BEEP_Off(); // 确保关闭状态下不响
         }
     }
 }
