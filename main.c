@@ -1,218 +1,129 @@
 #include "stm32f10x.h"
 #include "delay.h"
 #include "beep.h"
+#include "led.h"
 
-//函数声明
-void Buzzer_SOS_Task(void);
-
-// SOS 状态枚举
+// 1. 定义 SOS 状态机的所有状态
 typedef enum
 {
-    DOT1_ON,
-    DOT1_OFF,
-    DOT2_ON,
-    DOT2_OFF,
-    DOT3_ON,
-    DOT3_OFF,
+    MORSE_S1 = 0,   // 短音 1 (S)
+    MORSE_S2,       // 短音 2 (S)
+    MORSE_S3,       // 短音 3 (S) + 字母间隔
+    MORSE_O1,       // 长音 1 (O)
+    MORSE_O2,       // 长音 2 (O)
+    MORSE_O3,       // 长音 3 (O) + 字母间隔
+    MORSE_S4,       // 短音 4 (S)
+    MORSE_S5,       // 短音 5 (S)
+    MORSE_S6,       // 短音 6 (S) + 单词长间隔
+    MORSE_END       // 本轮 SOS 结束，用于切换颜色
+} MorseState_t;
 
-    DASH1_ON,
-    DASH1_OFF,
-    DASH2_ON,
-    DASH2_OFF,
-    DASH3_ON,
-    DASH3_OFF,
-
-    DOT4_ON,
-    DOT4_OFF,
-    DOT5_ON,
-    DOT5_OFF,
-    DOT6_ON,
-    DOT6_OFF,
-
-    SOS_WAIT
-} BEEP_State_t;
-
-void Buzzer_SOS_Task(void)
+// 2. 定义 RGB 颜色状态
+typedef enum
 {
-    static uint32_t timer_cnt = 0;
-    static BEEP_State_t current_state = DOT1_ON;
-
-    timer_cnt++;
-
-    switch(current_state)
-    {
-        case DOT1_ON:
-            BEEP_On();
-            if(timer_cnt >= 100)
-            {
-                timer_cnt = 0;
-                current_state = DOT1_OFF;
-            }
-            break;
-        case DOT1_OFF:
-            BEEP_Off();
-            if(timer_cnt >= 100)
-            {
-                timer_cnt = 0;
-                current_state = DOT2_ON;
-            }
-            break;
-
-        case DOT2_ON:
-            BEEP_On();
-            if(timer_cnt >= 100)
-            {
-                timer_cnt = 0;
-                current_state = DOT2_OFF;
-            }
-            break;
-        case DOT2_OFF:
-            BEEP_Off();
-            if(timer_cnt >= 100)
-            {
-                timer_cnt = 0;
-                current_state = DOT3_ON;
-            }
-            break;
-
-        case DOT3_ON:
-            BEEP_On();
-            if(timer_cnt >= 100)
-            {
-                timer_cnt = 0;
-                current_state = DOT3_OFF;
-            }
-            break;
-        case DOT3_OFF:
-            BEEP_Off();
-            if(timer_cnt >= 100)
-            {
-                timer_cnt = 0;
-                current_state = DASH1_ON;
-            }
-            break;
-
-        case DASH1_ON:
-            BEEP_On();
-            if(timer_cnt >= 300)
-            {
-                timer_cnt = 0;
-                current_state = DASH1_OFF;
-            }
-            break;
-        case DASH1_OFF:
-            BEEP_Off();
-            if(timer_cnt >= 100)
-            {
-                timer_cnt = 0;
-                current_state = DASH2_ON;
-            }
-            break;
-
-        case DASH2_ON:
-            BEEP_On();
-            if(timer_cnt >= 300)
-            {
-                timer_cnt = 0;
-                current_state = DASH2_OFF;
-            }
-            break;
-        case DASH2_OFF:
-            BEEP_Off();
-            if(timer_cnt >= 100)
-            {
-                timer_cnt = 0;
-                current_state = DASH3_ON;
-            }
-            break;
-
-        case DASH3_ON:
-            BEEP_On();
-            if(timer_cnt >= 300)
-            {
-                timer_cnt = 0;
-                current_state = DASH3_OFF;
-            }
-            break;
-        case DASH3_OFF:
-            BEEP_Off();
-            if(timer_cnt >= 100)
-            {
-                timer_cnt = 0;
-                current_state = DOT4_ON;
-            }
-            break;
-
-        case DOT4_ON:
-            BEEP_On();
-            if(timer_cnt >= 100)
-            {
-                timer_cnt = 0;
-                current_state = DOT4_OFF;
-            }
-            break;
-        case DOT4_OFF:
-            BEEP_Off();
-            if(timer_cnt >= 100)
-            {
-                timer_cnt = 0;
-                current_state = DOT5_ON;
-            }
-            break;
-
-        case DOT5_ON:
-            BEEP_On();
-            if(timer_cnt >= 100)
-            {
-                timer_cnt = 0;
-                current_state = DOT5_OFF;
-            }
-            break;
-        case DOT5_OFF:
-            BEEP_Off();
-            if(timer_cnt >= 100)
-            {
-                timer_cnt = 0;
-                current_state = DOT6_ON;
-            }
-            break;
-
-        case DOT6_ON:
-            BEEP_On();
-            if(timer_cnt >= 100)
-            {
-                timer_cnt = 0;
-                current_state = DOT6_OFF;
-            }
-            break;
-        case DOT6_OFF:
-            BEEP_Off();
-            if(timer_cnt >= 100)
-            {
-                timer_cnt = 0;
-                current_state = SOS_WAIT;
-            }
-            break;
-
-        case SOS_WAIT:
-            BEEP_Off();
-            if(timer_cnt >= 500)
-            {
-                timer_cnt = 0;
-                current_state = DOT1_ON;
-            }
-            break;
-    }
-}
+    COLOR_RED = 0,
+    COLOR_GREEN,
+    COLOR_BLUE,
+    COLOR_WHITE
+} ColorState_t;
 
 int main(void)
 {
-    Delay_Init();    //滴答计时
-    BEEP_Init();     //蜂鸣器
-
-    while(1)
+    // 初始化硬件
+    Delay_Init();
+    BEEP_Init();
+    LED_Init();
+    
+    // 初始化状态机变量
+    MorseState_t morse_state = MORSE_S1;
+    ColorState_t current_color = COLOR_RED;
+    
+    // 默认开启红灯
+    LED_Red();
+    
+    while (1)
     {
-        Delay_a(1);         //节拍：1ms
-        Buzzer_SOS_Task(); //状态机推进
+        // 3. SOS 状态机主体
+        switch (morse_state)
+        {
+            case MORSE_S1:
+                BEEP_On();  Delay_a(100); // 短音 100ms
+                BEEP_Off(); Delay_a(100); // 停顿 100ms
+                morse_state = MORSE_S2;
+                break;
+                
+            case MORSE_S2:
+                BEEP_On();  Delay_a(100);
+                BEEP_Off(); Delay_a(100);
+                morse_state = MORSE_S3;
+                break;
+                
+            case MORSE_S3:
+                BEEP_On();  Delay_a(100);
+                BEEP_Off(); Delay_a(300); // 字母内部间隔稍长（300ms）
+                morse_state = MORSE_O1;
+                break;
+                
+            case MORSE_O1:
+                BEEP_On();  Delay_a(300); // 长音 300ms
+                BEEP_Off(); Delay_a(100);
+                morse_state = MORSE_O2;
+                break;
+                
+            case MORSE_O2:
+                BEEP_On();  Delay_a(300);
+                BEEP_Off(); Delay_a(100);
+                morse_state = MORSE_O3;
+                break;
+                
+            case MORSE_O3:
+                BEEP_On();  Delay_a(300);
+                BEEP_Off(); Delay_a(300); // 字母内部间隔
+                morse_state = MORSE_S4;
+                break;
+                
+            case MORSE_S4:
+                BEEP_On();  Delay_a(100);
+                BEEP_Off(); Delay_a(100);
+                morse_state = MORSE_S5;
+                break;
+                
+            case MORSE_S5:
+                BEEP_On();  Delay_a(100);
+                BEEP_Off(); Delay_a(100);
+                morse_state = MORSE_S6;
+                break;
+                
+            case MORSE_S6:
+                BEEP_On();  Delay_a(100);
+                BEEP_Off(); Delay_a(1000); // 单词结束，长停顿 1000ms，方便观察颜色
+                morse_state = MORSE_END;   // 进入结束状态
+                break;
+                
+            case MORSE_END:
+                // 4. 一轮 SOS 结束，切换 RGB 颜色
+                current_color++;
+                if (current_color > COLOR_WHITE) 
+                {
+                    current_color = COLOR_RED; // 循环回红色
+                }
+                
+                // 根据颜色状态点灯
+                switch (current_color)
+                {
+                    case COLOR_RED:   LED_Red();   break;
+                    case COLOR_GREEN: LED_Green(); break;
+                    case COLOR_BLUE:  LED_Blue();  break;
+                    case COLOR_WHITE: LED_White(); break;
+                }
+                
+                // 重置状态机，准备发送下一次 SOS
+                morse_state = MORSE_S1;
+                break;
+                
+            default:
+                morse_state = MORSE_S1; // 异常保护
+                break;
+        }
     }
 }
